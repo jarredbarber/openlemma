@@ -374,6 +374,71 @@ theorem normalizeStmt_hoists_length {K : Type*} {Γ : K → Type*} {Λ : Type*}
   | goto _ => simp only [normalizeStmt, stmtHoistCount, List.length_nil]
   | halt => simp only [normalizeStmt, stmtHoistCount, List.length_nil]
 
+/-- The normalized machine: chain-split every label's statement into the top
+    (at `inl l`) + hoists (at `inr (l, i)`). `Λ' = V.Λ ⊕ (V.Λ × Fin (C+1))` where
+    `C = Σ_l stmtHoistCount (V.m l)` (a global bound ≥ each per-label count, so
+    every fresh index `i < stmtHoistCount (V.m l) ≤ C < C+1` fits in `Fin (C+1)`;
+    out-of-range `inr (l, j)` map to `halt`). The `fresh` generator wraps `i` via
+    `i % (C+1)` (a total function; for used indices `i < C+1` so `i % (C+1) = i`).
+    Same `K`/`Γ`/`σ`/`k₀`/`k₁`/`initialState` as `V` (normalization only
+    restructures the program). -/
+def normalizedMachine.C (V : Turing.FinTM2) [Fintype V.Λ] : ℕ :=
+  (Finset.univ : Finset V.Λ).sum (fun l => stmtHoistCount (V.m l))
+
+def normalizedMachine.emb (V : Turing.FinTM2) [Fintype V.Λ] (x : V.Λ) :
+    V.Λ ⊕ (V.Λ × Fin (normalizedMachine.C V + 1)) := .inl x
+
+def normalizedMachine.fresh (V : Turing.FinTM2) [Fintype V.Λ] (l : V.Λ) (i : ℕ) :
+    V.Λ ⊕ (V.Λ × Fin (normalizedMachine.C V + 1)) :=
+  .inr (l, ⟨i % (normalizedMachine.C V + 1),
+    Nat.mod_lt _ (Nat.zero_lt_succ (normalizedMachine.C V))⟩)
+
+def normalizedMachine (V : Turing.FinTM2) [Fintype V.Λ] : Turing.FinTM2 where
+  K := V.K
+  kDecidableEq := V.kDecidableEq
+  kFin := V.kFin
+  k₀ := V.k₀
+  k₁ := V.k₁
+  Γ := V.Γ
+  Λ := V.Λ ⊕ (V.Λ × Fin (normalizedMachine.C V + 1))
+  main := .inl V.main
+  ΛFin := by have := V.ΛFin; exact inferInstance
+  σ := V.σ
+  initialState := V.initialState
+  σFin := by have := V.σFin; exact inferInstance
+  Γk₀Fin := V.Γk₀Fin
+  m := fun lbl => match lbl with
+    | .inl l => (normalizeStmt (normalizedMachine.emb V) (normalizedMachine.fresh V l) 0 (V.m l)).1
+    | .inr (l, j) =>
+      Option.getD ((normalizeStmt (normalizedMachine.emb V)
+          (normalizedMachine.fresh V l) 0 (V.m l)).2)[j.val]? .halt
+
+/-- The normalized machine is in `NormalForm`: every label's statement (the top
+    at `inl l`, or a hoist / `halt` at `inr (l, j)`) touches each stack ≤ 1 time. -/
+theorem normalizedMachine_normalForm : NormalForm (normalizedMachine V) := by
+  rw [NormalForm]
+  intro lbl k
+  cases lbl with
+  | inl l =>
+    simp only [normalizedMachine]
+    exact @normalizeStmt_top_touchDepth V.K V.Γ V.Λ V.σ
+      (V.Λ ⊕ (V.Λ × Fin (normalizedMachine.C V + 1))) V.decidableEqK
+      (normalizedMachine.emb V) (normalizedMachine.fresh V l) (V.m l) 0 k
+  | inr x =>
+    obtain ⟨l, j⟩ := x
+    simp only [normalizedMachine]
+    set hs := (@normalizeStmt V.K V.Γ V.Λ V.σ
+        (V.Λ ⊕ (V.Λ × Fin (normalizedMachine.C V + 1))) V.decidableEqK
+        (normalizedMachine.emb V) (normalizedMachine.fresh V l) 0 (V.m l)).2 with rfl
+    by_cases h : j.val < hs.length
+    · rw [List.getElem?_eq_getElem h, Option.getD_some]
+      exact @normalizeStmt_hoist_touchDepth V.K V.Γ V.Λ V.σ
+        (V.Λ ⊕ (V.Λ × Fin (normalizedMachine.C V + 1))) V.decidableEqK
+        (normalizedMachine.emb V) (normalizedMachine.fresh V l) (V.m l) 0 k _
+        (List.get_mem hs ⟨j.val, h⟩)
+    · rw [List.getElem?_eq_none (Nat.le_of_not_lt h), Option.getD_none]
+      exact Nat.zero_le 1
+
 /-! ## Lemma F — Normal-form normalization (SCAFFOLD `sorry`) -/
 
 /-- Normal-form normalization: any polytime TM2 verifier computing `g` can be transformed into a
