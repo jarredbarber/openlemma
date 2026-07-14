@@ -199,3 +199,29 @@ instance gap resolved + `bridge5_iff` + Lemma F).
   (3) `NormalForm comp'.tm` by construction; (4) SIMULATION `comp'` computes the
   same `g` (the hard part — `cfgAt comp'.tm` simulates `cfgAt comp.tm` with
   bounded steps, like D2's `cfgAt_decider_while_running`); (5) polynomial blowup.
+
+### Lemma F Lean formalization progress (commits 9022de6, f9008dd, 9a3191d)
+The orchestrator formalized the Lemma F construction directly (subagents failed on
+this hard multi-file task). SORRY-FREE so far:
+- `normalizeStmt emb fresh n s : Stmt Γ Λ σ → Stmt Γ Λ' σ × List (Stmt Γ Λ' σ)`:
+  chain-splitting (every push/peek/pop splits: top = touch + goto(fresh n); hoist 0
+  = normalize continuation; load/branch recurse; goto maps via emb; halt unchanged).
+- `normalizeStmt_top_touchDepth`: top touches each stack ≤ 1 (by induction).
+- `normalizeStmt_hoist_touchDepth`: every hoist touches each stack ≤ 1.
+- `stmtHoistCount` + `normalizeStmt_hoists_length`: hoist count (independent of
+  emb/fresh/n; for the finite label type).
+- `normalizedMachine V : FinTM2`: Λ' = V.Λ ⊕ (V.Λ × Fin (C+1)), C = Σ_l
+  stmtHoistCount (V.m l); m' (inl l) = normalizeStmt.top, m' (inr (l,j)) =
+  hoists[j.val]? |>.getD halt.
+- `normalizedMachine_normalForm : NormalForm (normalizedMachine V)` — SORRY-FREE
+  (the normalized machine EXISTS and is PROVEN NormalForm).
+Key Lean tricks: `@normalizeStmt_*_touchDepth ... V.decidableEqK` (the bundled
+`FinTM2.decidableEqK` used by `NormalForm` ≠ the variable block's `[DecidableEq V.K]`);
+`set hs := (@normalizeStmt ... V.decidableEqK ...).2 with rfl` to fix the list+instance
+and avoid the `↑j` vs `j.val` rw mismatch; `l[i]?` (4.27 has no `List.get?`).
+**REMAINING (the hard essence): the SIMULATION** — prove `comp' : TM2ComputableInPolyTime
+... g` with `outputsFun` (comp' computes the same g in polytime). Needs a multi-step
+simulation lemma: `cfgAt (normalizedMachine V)` simulates `cfgAt V` (each V step =
+bounded normalized steps, factor = max chain size), reaching the same halt config /
+output. Then `time := comp.time * const`, `outputsFun` from V's + the simulation.
+This is akin to D2's `cfgAt_decider_while_running` (which is sorry-free).
