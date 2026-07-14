@@ -236,6 +236,110 @@ theorem bounded_read_depth_of_normal_form (hNF : NormalForm V) : BoundedReadDept
     le_trans rd_le_td touch
   exact rd
 
+/-! ## Lemma F construction — chain-splitning normalization -/
+
+/-- The chain-splitning normalization of a `Stmt`.
+    Returns `(top, hoists)` where:
+    - `top : Stmt Γ Λ' σ` touches each stack ≤ 1 time, with `goto`s to fresh labels
+      (the first hoist) or to embedded original labels.
+    - `hoists : List (Stmt Γ Λ' σ)` are the hoisted continuation statements, each
+      itself normalized; hoist `i` lives at label `fresh (n+i)`.
+    `emb : Λ → Λ'` embeds original labels; `fresh : ℕ → Λ'` generates fresh
+    intermediate labels; `n` is the starting fresh index.
+    Strategy: every push/peek/pop splits (the top does the single touch + `goto
+    (fresh n)`; the normalized continuation is hoist 0 at `fresh n`, with the rest
+    at `fresh (n+1), ...`). `load`/`branch` recurse (load introduces no hoist;
+    branch normalizes both arms, the second arm's hoists offset by the first's
+    count). `goto` maps via `emb`; `halt` is unchanged. This over-splits vs the
+    minimal chain-split (every push/peek/pop becomes two labels) but is uniform
+    (no offset chicken-and-egg) and still constant-factor blowup (factor = chain
+    size, a machine constant). Faithful to the reviewer-approved Python at
+    `exploration/cook-levin/bridge3_lemmaF_normalization.py`. -/
+def normalizeStmt {K : Type*} {Γ : K → Type*} {Λ : Type*} {σ : Type*} {Λ' : Type*}
+    [DecidableEq K] (emb : Λ → Λ') (fresh : ℕ → Λ') (n : ℕ) :
+    Turing.TM2.Stmt Γ Λ σ → Turing.TM2.Stmt Γ Λ' σ × List (Turing.TM2.Stmt Γ Λ' σ)
+  | .push k f q =>
+      let (nq, hs) := normalizeStmt emb fresh (n + 1) q
+      (.push k f (.goto (fun _ => fresh n)), nq :: hs)
+  | .peek k f q =>
+      let (nq, hs) := normalizeStmt emb fresh (n + 1) q
+      (.peek k f (.goto (fun _ => fresh n)), nq :: hs)
+  | .pop k f q =>
+      let (nq, hs) := normalizeStmt emb fresh (n + 1) q
+      (.pop k f (.goto (fun _ => fresh n)), nq :: hs)
+  | .load a q =>
+      let (nq, hs) := normalizeStmt emb fresh n q
+      (.load a nq, hs)
+  | .branch f q1 q2 =>
+      let (nq1, h1) := normalizeStmt emb fresh n q1
+      let (nq2, h2) := normalizeStmt emb fresh (n + h1.length) q2
+      (.branch f nq1 nq2, h1 ++ h2)
+  | .goto l => (.goto (fun v => emb (l v)), [])
+  | .halt => (.halt, [])
+
+/-- The normalized top statement touches each stack ≤ 1 time (NormalForm). -/
+theorem normalizeStmt_top_touchDepth {K : Type*} {Γ : K → Type*} {Λ : Type*}
+    {σ : Type*} {Λ' : Type*} [DecidableEq K] (emb : Λ → Λ') (fresh : ℕ → Λ')
+    (s : Turing.TM2.Stmt Γ Λ σ) (n : ℕ) (k : K) :
+    @stmtTouchDepth K Γ Λ' σ k _ (normalizeStmt emb fresh n s).1 ≤ 1 := by
+  induction s generalizing n with
+  | push k' f q _ =>
+      simp only [normalizeStmt, stmtTouchDepth]; split <;> omega
+  | peek k' f q _ =>
+      simp only [normalizeStmt, stmtTouchDepth]; split <;> omega
+  | pop k' f q _ =>
+      simp only [normalizeStmt, stmtTouchDepth]; split <;> omega
+  | load a q ih => exact ih n
+  | branch f q1 q2 ih1 ih2 =>
+      exact max_le_iff.mpr
+        ⟨ih1 n, ih2 (n + (normalizeStmt emb fresh n q1).2.length)⟩
+  | goto l => simp only [normalizeStmt, stmtTouchDepth]; exact Nat.zero_le 1
+  | halt => simp only [normalizeStmt, stmtTouchDepth]; exact Nat.zero_le 1
+
+/-- Every hoisted statement touches each stack ≤ 1 time. -/
+theorem normalizeStmt_hoist_touchDepth {K : Type*} {Γ : K → Type*} {Λ : Type*}
+    {σ : Type*} {Λ' : Type*} [DecidableEq K] (emb : Λ → Λ') (fresh : ℕ → Λ')
+    (s : Turing.TM2.Stmt Γ Λ σ) (n : ℕ) (k : K) :
+    ∀ h ∈ (normalizeStmt emb fresh n s).2,
+      @stmtTouchDepth K Γ Λ' σ k _ h ≤ 1 := by
+  induction s generalizing n with
+  | push k' f q ih =>
+      intro h hh
+      simp only [normalizeStmt, List.mem_cons] at hh
+      rcases hh with (he | he)
+      · rw [he]; exact normalizeStmt_top_touchDepth emb fresh q (n + 1) k
+      · exact ih (n + 1) h he
+  | peek k' f q ih =>
+      intro h hh
+      simp only [normalizeStmt, List.mem_cons] at hh
+      rcases hh with (he | he)
+      · rw [he]; exact normalizeStmt_top_touchDepth emb fresh q (n + 1) k
+      · exact ih (n + 1) h he
+  | pop k' f q ih =>
+      intro h hh
+      simp only [normalizeStmt, List.mem_cons] at hh
+      rcases hh with (he | he)
+      · rw [he]; exact normalizeStmt_top_touchDepth emb fresh q (n + 1) k
+      · exact ih (n + 1) h he
+  | load a q ih =>
+      intro h hh
+      simp only [normalizeStmt] at hh
+      exact ih n h hh
+  | branch f q1 q2 ih1 ih2 =>
+      intro h hh
+      simp only [normalizeStmt, List.mem_append] at hh
+      rcases hh with (he | he)
+      · exact ih1 n h he
+      · exact ih2 (n + (normalizeStmt emb fresh n q1).2.length) h he
+  | goto l =>
+      intro h hh
+      simp only [normalizeStmt] at hh
+      cases hh
+  | halt =>
+      intro h hh
+      simp only [normalizeStmt] at hh
+      cases hh
+
 /-! ## Lemma F — Normal-form normalization (SCAFFOLD `sorry`) -/
 
 /-- Normal-form normalization: any polytime TM2 verifier computing `g` can be transformed into a
