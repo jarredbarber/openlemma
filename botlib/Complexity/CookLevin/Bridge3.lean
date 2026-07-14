@@ -340,6 +340,40 @@ theorem normalizeStmt_hoist_touchDepth {K : Type*} {Γ : K → Type*} {Λ : Type
       simp only [normalizeStmt] at hh
       cases hh
 
+/-- The number of hoisted labels produced by `normalizeStmt` (independent of
+    `emb`/`fresh`/`n` — depends only on the statement structure). -/
+def stmtHoistCount {K : Type*} {Γ : K → Type*} {Λ : Type*} {σ : Type*}
+    (s : Turing.TM2.Stmt Γ Λ σ) : ℕ :=
+  match s with
+  | .push _ _ q => 1 + stmtHoistCount q
+  | .peek _ _ q => 1 + stmtHoistCount q
+  | .pop _ _ q => 1 + stmtHoistCount q
+  | .load _ q => stmtHoistCount q
+  | .branch _ q1 q2 => stmtHoistCount q1 + stmtHoistCount q2
+  | .goto _ => 0
+  | .halt => 0
+
+/-- The hoist list length equals `stmtHoistCount` (independent of `emb`/`fresh`/`n`). -/
+theorem normalizeStmt_hoists_length {K : Type*} {Γ : K → Type*} {Λ : Type*}
+    {σ : Type*} {Λ' : Type*} [DecidableEq K] (emb : Λ → Λ') (fresh : ℕ → Λ')
+    (s : Turing.TM2.Stmt Γ Λ σ) (n : ℕ) :
+    (normalizeStmt emb fresh n s).2.length = stmtHoistCount s := by
+  induction s generalizing n with
+  | push _ _ q ih =>
+      simp only [normalizeStmt, stmtHoistCount, List.length_cons, ih (n + 1)]; omega
+  | peek _ _ q ih =>
+      simp only [normalizeStmt, stmtHoistCount, List.length_cons, ih (n + 1)]; omega
+  | pop _ _ q ih =>
+      simp only [normalizeStmt, stmtHoistCount, List.length_cons, ih (n + 1)]; omega
+  | load _ q ih => simp only [normalizeStmt, stmtHoistCount, ih n]
+  | branch _ q1 q2 ih1 ih2 =>
+      simp only [normalizeStmt, stmtHoistCount, List.length_append]
+      have h1 := ih1 n
+      have h2 := ih2 (n + (normalizeStmt emb fresh n q1).2.length)
+      rw [h2, h1]
+  | goto _ => simp only [normalizeStmt, stmtHoistCount, List.length_nil]
+  | halt => simp only [normalizeStmt, stmtHoistCount, List.length_nil]
+
 /-! ## Lemma F — Normal-form normalization (SCAFFOLD `sorry`) -/
 
 /-- Normal-form normalization: any polytime TM2 verifier computing `g` can be transformed into a
