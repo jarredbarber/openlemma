@@ -1,4 +1,4 @@
-# Factor Pump: v₂(σ(n)) ≥ ω_odd(oddPart(n))
+# Factor Pump: $v_2(\sigma(n)) \ge \omega_\text{odd}(\text{oddPart}(n))$
 
 **Status:** Verified ✅
 **Formalized:** `botlib/NumberTheory/FactorPump.lean` (zero sorrys, zero axioms)
